@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/components/certificatescreen.tsx","./src/components/countdownscreen.tsx","./src/components/incomingcallscreen.tsx","./src/components/setupscreen.tsx","./src/components/snowoverlay.tsx","./src/components/videocallscreen.tsx","./src/services/geminilive.ts","./src/services/ringtone.ts"],"version":"5.8.3"}

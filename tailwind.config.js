@@ -1,0 +1,12 @@
+export default {
+  content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
+  theme: {
+    extend: {
+      fontFamily: {
+        sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
+        festive: ['"Mountains of Christmas"', 'Georgia', 'serif'],
+      },
+    },
+  },
+  plugins: [],
+};
