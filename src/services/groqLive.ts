@@ -40,8 +40,12 @@ export interface GroqLiveCallbacks extends GeminiLiveCallbacks {
 
 const GROQ_BASE = 'https://api.groq.com/openai/v1';
 const FALLBACK_CHAT_MODEL = 'llama-3.1-8b-instant';
-// Deep, warm multilingual male voice on ElevenLabs ("Adam" — works great in Spanish with multilingual_v2)
-const ELEVENLABS_SANTA_VOICE_ID = 'pNInz6obpgDQGcFmaJgB';
+// Official ElevenLabs premade Santa Claus voice + deep warm male fallback ("George" / "Adam")
+const ELEVENLABS_VOICE_IDS = [
+  'knrPHWnBmmDHMoiMeP3l', // Santa Claus (premade)
+  'JBFqnCBsd6RMkjVDRZzb', // George (warm mature British/multilingual male)
+  'pNInz6obpgDQGcFmaJgB', // Adam (deep warm male)
+];
 
 function pickBestChatModel(models: GroqModelItem[]): string {
   const ids = models.map((m) => m.id);
@@ -378,9 +382,9 @@ export class GroqLiveClient {
   private async speakWithElevenLabs(text: string): Promise<boolean> {
     try {
       const clean = text.replace(/[*_#`~]/g, '').trim();
-      const res = await fetch(
-        `https://api.elevenlabs.io/v1/text-to-speech/${ELEVENLABS_SANTA_VOICE_ID}`,
-        {
+      let res: Response | null = null;
+      for (const voiceId of ELEVENLABS_VOICE_IDS) {
+        const attempt = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -390,16 +394,23 @@ export class GroqLiveClient {
             text: clean,
             model_id: 'eleven_multilingual_v2',
             voice_settings: {
-              stability: 0.55,
-              similarity_boost: 0.78,
-              style: 0.35,
+              stability: 0.52,
+              similarity_boost: 0.8,
+              style: 0.38,
               use_speaker_boost: true,
             },
           }),
+        });
+        if (attempt.ok) {
+          res = attempt;
+          break;
         }
-      );
+        if (attempt.status === 401) {
+          return false;
+        }
+      }
 
-      if (!res.ok) return false;
+      if (!res) return false;
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
 
