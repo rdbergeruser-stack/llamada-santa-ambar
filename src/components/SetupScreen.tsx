@@ -37,7 +37,8 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ config, onChange, onSt
     onChange({ ...config, [key]: value });
   };
 
-  const canStart = config.apiKey.trim().length > 10 && config.childName.trim().length > 0;
+  const activeKey = config.provider === 'groq' ? config.groqApiKey : config.apiKey;
+  const canStart = activeKey.trim().length > 10 && config.childName.trim().length > 0;
 
   return (
     <div className="h-full w-full overflow-y-auto bg-gradient-to-b from-[#0b141a] via-[#111b21] to-[#1a0d10] px-4 pb-10 pt-6 text-white">
@@ -63,72 +64,139 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ config, onChange, onSt
           </div>
         </div>
 
-        {/* API Key Section */}
+        {/* AI Provider & API Key Section */}
         <section className="space-y-3 rounded-2xl border border-white/10 bg-white/5 p-4">
-          <div className="flex items-center justify-between">
-            <label className="flex items-center gap-2 text-sm font-semibold text-amber-200">
-              <KeyRound className="h-4 w-4" />
-              API Key de Google AI Studio
-            </label>
-            <a
-              href="https://aistudio.google.com/apikey"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-xs text-emerald-400 hover:underline"
-            >
-              Obtener clave <ExternalLink className="h-3 w-3" />
-            </a>
-          </div>
-          <div className="relative">
-            <input
-              type={showKey ? 'text' : 'password'}
-              value={config.apiKey}
-              onChange={(e) => update('apiKey', e.target.value)}
-              placeholder="Pegá tu AIza... acá (se guarda solo en este cel)"
-              className="w-full rounded-xl border border-white/15 bg-black/40 px-3.5 py-2.5 pr-11 text-sm text-white placeholder-slate-400 focus:border-emerald-400 focus:outline-none"
-            />
+          <div className="grid grid-cols-2 gap-2 rounded-xl bg-black/40 p-1">
             <button
               type="button"
-              onClick={() => setShowKey((s) => !s)}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:text-white"
-              aria-label="Mostrar u ocultar API Key"
+              onClick={() => update('provider', 'groq')}
+              className={`rounded-lg py-2 text-xs font-semibold transition ${
+                config.provider === 'groq'
+                  ? 'bg-emerald-500 text-slate-950 shadow'
+                  : 'text-slate-300 hover:text-white'
+              }`}
             >
-              {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              Groq (Gratis con GitHub)
+            </button>
+            <button
+              type="button"
+              onClick={() => update('provider', 'gemini')}
+              className={`rounded-lg py-2 text-xs font-semibold transition ${
+                config.provider === 'gemini'
+                  ? 'bg-emerald-500 text-slate-950 shadow'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Gemini Live API
             </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs text-slate-300">Modelo Gemini Live</label>
-              <select
-                value={config.model}
-                onChange={(e) => update('model', e.target.value)}
-                className="w-full rounded-xl border border-white/15 bg-[#121c22] px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
-              >
-                {AVAILABLE_MODELS.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 flex items-center gap-1 text-xs text-slate-300">
-                <Volume2 className="h-3.5 w-3.5" /> Voz de Santa
-              </label>
-              <select
-                value={config.voiceName}
-                onChange={(e) => update('voiceName', e.target.value as SantaVoice)}
-                className="w-full rounded-xl border border-white/15 bg-[#121c22] px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
-              >
-                {AVAILABLE_VOICES.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+          {config.provider === 'groq' ? (
+            <>
+              <div className="flex items-center justify-between pt-1">
+                <label className="flex items-center gap-2 text-sm font-semibold text-amber-200">
+                  <KeyRound className="h-4 w-4" />
+                  API Key de Groq (Gratis)
+                </label>
+                <a
+                  href="https://console.groq.com/keys"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs text-emerald-400 hover:underline"
+                >
+                  Crear con GitHub <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+              <div className="relative">
+                <input
+                  type={showKey ? 'text' : 'password'}
+                  value={config.groqApiKey}
+                  onChange={(e) => update('groqApiKey', e.target.value)}
+                  placeholder="Pegá tu gsk_... acá (se guarda solo en este cel)"
+                  className="w-full rounded-xl border border-white/15 bg-black/40 px-3.5 py-2.5 pr-11 text-sm text-white placeholder-slate-400 focus:border-emerald-400 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowKey((s) => !s)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:text-white"
+                  aria-label="Mostrar u ocultar API Key"
+                >
+                  {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Usa Whisper + Llama 3.3 en vivo para escuchar a {config.childName || 'Ámbar'} y
+                responder con voz de Papá Noel.
+              </p>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center justify-between pt-1">
+                <label className="flex items-center gap-2 text-sm font-semibold text-amber-200">
+                  <KeyRound className="h-4 w-4" />
+                  API Key de Google AI Studio
+                </label>
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs text-emerald-400 hover:underline"
+                >
+                  Obtener clave <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+              <div className="relative">
+                <input
+                  type={showKey ? 'text' : 'password'}
+                  value={config.apiKey}
+                  onChange={(e) => update('apiKey', e.target.value)}
+                  placeholder="Pegá tu AIza... acá (se guarda solo en este cel)"
+                  className="w-full rounded-xl border border-white/15 bg-black/40 px-3.5 py-2.5 pr-11 text-sm text-white placeholder-slate-400 focus:border-emerald-400 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowKey((s) => !s)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:text-white"
+                  aria-label="Mostrar u ocultar API Key"
+                >
+                  {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-300">Modelo Gemini Live</label>
+                  <select
+                    value={config.model}
+                    onChange={(e) => update('model', e.target.value)}
+                    className="w-full rounded-xl border border-white/15 bg-[#121c22] px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                  >
+                    {AVAILABLE_MODELS.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 flex items-center gap-1 text-xs text-slate-300">
+                    <Volume2 className="h-3.5 w-3.5" /> Voz de Santa
+                  </label>
+                  <select
+                    value={config.voiceName}
+                    onChange={(e) => update('voiceName', e.target.value as SantaVoice)}
+                    className="w-full rounded-xl border border-white/15 bg-[#121c22] px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                  >
+                    {AVAILABLE_VOICES.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </>
+          )}
         </section>
 
         {/* Personalization Section */}
@@ -251,7 +319,8 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ config, onChange, onSt
 
         {!canStart && (
           <p className="text-center text-xs text-amber-300/90">
-            Pegá tu API Key de Google AI Studio arriba para activar la llamada en vivo.
+            Pegá tu API Key de {config.provider === 'groq' ? 'Groq' : 'Google AI Studio'} arriba para
+            activar la llamada en vivo.
           </p>
         )}
 

@@ -1,8 +1,12 @@
 export type AppScreen = 'setup' | 'countdown' | 'incoming' | 'call' | 'certificate';
 
+export type AiProvider = 'groq' | 'gemini';
+
 export type SantaVoice = 'Orus' | 'Charon' | 'Fenrir' | 'Puck';
 
 export interface ParentConfig {
+  provider: AiProvider;
+  groqApiKey: string;
   apiKey: string;
   model: string;
   voiceName: SantaVoice;
@@ -16,6 +20,8 @@ export interface ParentConfig {
 }
 
 export const DEFAULT_CONFIG: ParentConfig = {
+  provider: 'groq',
+  groqApiKey: '',
   apiKey: '',
   model: 'gemini-2.5-flash-native-audio-preview-12-2025',
   voiceName: 'Orus',

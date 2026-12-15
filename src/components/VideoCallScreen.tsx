@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { ParentConfig } from '../types';
 import { ConnectionState, GeminiLiveClient } from '../services/geminiLive';
+import { GroqLiveClient } from '../services/groqLive';
 import { soundEffects } from '../services/ringtone';
 import { SnowOverlay } from './SnowOverlay';
 
@@ -41,7 +42,7 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({ config, onEndC
   const [elapsed, setElapsed] = useState(0);
   const [photoFlash, setPhotoFlash] = useState(false);
 
-  const clientRef = useRef<GeminiLiveClient | null>(null);
+  const clientRef = useRef<GeminiLiveClient | GroqLiveClient | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const camStreamRef = useRef<MediaStream | null>(null);
   const savedSelfieRef = useRef<string | null>(null);
@@ -109,20 +110,25 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({ config, onEndC
     };
   }, []);
 
-  // Connect Gemini Live API
+  // Connect AI Live Engine (Groq or Gemini)
   useEffect(() => {
-    const client = new GeminiLiveClient(config, {
-      onStateChange: (state, msg) => {
+    const callbacks = {
+      onStateChange: (state: ConnectionState, msg?: string) => {
         setConnState(state);
         if (msg) setErrorMsg(msg);
       },
-      onAudioLevel: (lvl) => {
+      onAudioLevel: (lvl: number) => {
         setAudioLevel(lvl);
       },
-      onSantaSpeakingChange: (speaking) => {
+      onSantaSpeakingChange: (speaking: boolean) => {
         setIsSantaSpeaking(speaking);
       },
-    });
+    };
+
+    const client =
+      config.provider === 'groq'
+        ? new GroqLiveClient(config, callbacks)
+        : new GeminiLiveClient(config, callbacks);
 
     clientRef.current = client;
     client.connect();

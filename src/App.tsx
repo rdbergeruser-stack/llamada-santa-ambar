@@ -66,7 +66,12 @@ export const App: React.FC = () => {
 
       {screen === 'incoming' && (
         <IncomingCallScreen
-          onAnswer={() => setScreen('call')}
+          onAnswer={() => {
+            if ('speechSynthesis' in window) {
+              window.speechSynthesis.getVoices();
+            }
+            setScreen('call');
+          }}
           onDecline={() => setScreen('setup')}
         />
       )}
