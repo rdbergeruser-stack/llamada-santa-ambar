@@ -7,6 +7,8 @@ export type SantaVoice = 'Orus' | 'Charon' | 'Fenrir' | 'Puck';
 export interface ParentConfig {
   provider: AiProvider;
   groqApiKey: string;
+  elevenLabsApiKey: string;
+  localVoiceName: string;
   apiKey: string;
   model: string;
   voiceName: SantaVoice;
@@ -22,6 +24,8 @@ export interface ParentConfig {
 export const DEFAULT_CONFIG: ParentConfig = {
   provider: 'groq',
   groqApiKey: '',
+  elevenLabsApiKey: '',
+  localVoiceName: '',
   apiKey: '',
   model: 'gemini-2.5-flash-native-audio-preview-12-2025',
   voiceName: 'Orus',

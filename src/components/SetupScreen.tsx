@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Eye,
   EyeOff,
@@ -12,8 +12,10 @@ import {
   Volume2,
   ExternalLink,
   Smartphone,
+  Play,
 } from 'lucide-react';
 import { AVAILABLE_MODELS, AVAILABLE_VOICES, ParentConfig, SantaVoice } from '../types';
+import { getSpanishVoices, pickBestSpanishVoice } from '../services/groqLive';
 
 interface SetupScreenProps {
   config: ParentConfig;
@@ -32,6 +34,38 @@ const DELAY_OPTIONS = [
 export const SetupScreen: React.FC<SetupScreenProps> = ({ config, onChange, onStartCall }) => {
   const [showKey, setShowKey] = useState(false);
   const [showTips, setShowTips] = useState(false);
+  const [spanishVoices, setSpanishVoices] = useState<SpeechSynthesisVoice[]>([]);
+
+  useEffect(() => {
+    const loadVoices = () => setSpanishVoices(getSpanishVoices());
+    loadVoices();
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.onvoiceschanged = loadVoices;
+    }
+    return () => {
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.onvoiceschanged = null;
+      }
+    };
+  }, []);
+
+  const testVoice = () => {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(
+      `¡Jo, jo, jo! Hola ${config.childName || 'Ámbar'}, soy Papá Noel desde el Polo Norte.`
+    );
+    const v = pickBestSpanishVoice(config.localVoiceName);
+    if (v) {
+      utter.voice = v;
+      utter.lang = v.lang;
+    } else {
+      utter.lang = 'es-AR';
+    }
+    utter.pitch = 0.96;
+    utter.rate = 0.98;
+    window.speechSynthesis.speak(utter);
+  };
 
   const update = <K extends keyof ParentConfig>(key: K, value: ParentConfig[K]) => {
     onChange({ ...config, [key]: value });
@@ -125,9 +159,61 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ config, onChange, onSt
                 </button>
               </div>
               <p className="text-[11px] text-slate-400">
-                Usa Whisper + Llama 3.3 en vivo para escuchar a {config.childName || 'Ámbar'} y
-                responder con voz de Papá Noel.
+                Usa reconocimiento de voz nativo de Android + Llama en vivo.
               </p>
+
+              {/* Voice selector + Test button */}
+              <div className="space-y-2 rounded-xl border border-white/10 bg-black/25 p-3">
+                <div className="flex items-center justify-between">
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-slate-200">
+                    <Volume2 className="h-3.5 w-3.5 text-amber-300" />
+                    Voz de Papá Noel (celular)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={testVoice}
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-400/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 active:scale-95"
+                  >
+                    <Play className="h-3 w-3" /> Probar voz
+                  </button>
+                </div>
+                <select
+                  value={config.localVoiceName}
+                  onChange={(e) => update('localVoiceName', e.target.value)}
+                  className="w-full rounded-xl border border-white/15 bg-[#121c22] px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                >
+                  <option value="">Automática (mejor voz en español)</option>
+                  {spanishVoices.map((v) => (
+                    <option key={v.name} value={v.name}>
+                      {v.name} ({v.lang})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Optional ElevenLabs Ultra-Realistic Voice */}
+              <div className="space-y-1.5 pt-1">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-amber-200/90">
+                    Voz ultra-realista humana (ElevenLabs - Opcional)
+                  </label>
+                  <a
+                    href="https://elevenlabs.io/app/settings/api-keys"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] text-emerald-400 hover:underline"
+                  >
+                    Gratis 10k chars <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+                <input
+                  type={showKey ? 'text' : 'password'}
+                  value={config.elevenLabsApiKey}
+                  onChange={(e) => update('elevenLabsApiKey', e.target.value)}
+                  placeholder="Opcional: sk_... (si la pegás, suena 100% humana)"
+                  className="w-full rounded-xl border border-white/10 bg-black/35 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+                />
+              </div>
             </>
           ) : (
             <>

@@ -41,6 +41,7 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({ config, onEndC
   const [showNiceList, setShowNiceList] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [photoFlash, setPhotoFlash] = useState(false);
+  const [statusText, setStatusText] = useState('');
 
   const clientRef = useRef<GeminiLiveClient | GroqLiveClient | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -122,6 +123,9 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({ config, onEndC
       },
       onSantaSpeakingChange: (speaking: boolean) => {
         setIsSantaSpeaking(speaking);
+      },
+      onStatusText: (txt: string) => {
+        setStatusText(txt);
       },
     };
 
@@ -335,21 +339,32 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({ config, onEndC
         </div>
       )}
 
-      {/* Speaking Status Pill */}
+      {/* Speaking Status Pill (tappable in Groq mode to re-trigger listening if needed) */}
       {connState === 'connected' && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-32 z-30 flex justify-center">
-          <div className="flex items-center gap-2 rounded-full bg-black/45 px-3.5 py-1.5 text-xs font-medium text-white/95 backdrop-blur-md">
+        <div className="fixed inset-x-0 bottom-32 z-30 flex justify-center px-4">
+          <button
+            type="button"
+            onClick={() => {
+              if (clientRef.current && 'forceListen' in clientRef.current) {
+                clientRef.current.forceListen();
+              }
+            }}
+            className="flex max-w-xs items-center gap-2 truncate rounded-full bg-black/55 px-4 py-1.5 text-xs font-medium text-white/95 backdrop-blur-md active:scale-95"
+          >
             <span
-              className={`h-2 w-2 rounded-full transition-colors ${
-                isSantaSpeaking ? 'bg-amber-400 animate-ping' : 'bg-emerald-400'
+              className={`h-2 w-2 shrink-0 rounded-full transition-colors ${
+                isSantaSpeaking ? 'bg-amber-400 animate-ping' : 'bg-emerald-400 animate-pulse'
               }`}
             />
-            {isSantaSpeaking
-              ? 'Papá Noel está hablando...'
-              : isMuted
-              ? 'Micrófono silenciado'
-              : `Papá Noel escucha a ${config.childName || 'Ámbar'}...`}
-          </div>
+            <span className="truncate">
+              {statusText ||
+                (isSantaSpeaking
+                  ? 'Papá Noel está hablando...'
+                  : isMuted
+                  ? 'Micrófono silenciado'
+                  : `Papá Noel escucha a ${config.childName || 'Ámbar'}...`)}
+            </span>
+          </button>
         </div>
       )}
 

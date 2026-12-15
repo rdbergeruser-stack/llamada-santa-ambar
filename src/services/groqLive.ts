@@ -6,13 +6,42 @@ interface ChatMessage {
   content: string;
 }
 
-const GROQ_BASE = 'https://api.groq.com/openai/v1';
-const FALLBACK_CHAT_MODEL = 'llama-3.1-8b-instant';
-const FALLBACK_WHISPER_MODEL = 'whisper-large-v3-turbo';
-
 interface GroqModelItem {
   id: string;
 }
+
+interface SpeechRecognitionEventLike {
+  results: {
+    length: number;
+    [index: number]: {
+      isFinal: boolean;
+      [index: number]: { transcript: string };
+    };
+  };
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onstart: (() => void) | null;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+export interface GroqLiveCallbacks extends GeminiLiveCallbacks {
+  onStatusText?: (text: string) => void;
+}
+
+const GROQ_BASE = 'https://api.groq.com/openai/v1';
+const FALLBACK_CHAT_MODEL = 'llama-3.1-8b-instant';
+// Deep, warm multilingual male voice on ElevenLabs ("Adam" — works great in Spanish with multilingual_v2)
+const ELEVENLABS_SANTA_VOICE_ID = 'pNInz6obpgDQGcFmaJgB';
 
 function pickBestChatModel(models: GroqModelItem[]): string {
   const ids = models.map((m) => m.id);
@@ -36,22 +65,6 @@ function pickBestChatModel(models: GroqModelItem[]): string {
   }
   return chatIds[0];
 }
-
-function pickBestWhisperModel(models: GroqModelItem[]): string {
-  const ids = models.map((m) => m.id);
-  const whisperPriorities = [/whisper-large-v3-turbo/i, /whisper-large-v3/i, /whisper/i];
-  for (const regex of whisperPriorities) {
-    const match = ids.find((id) => regex.test(id));
-    if (match) return match;
-  }
-  return FALLBACK_WHISPER_MODEL;
-}
-
-// Voice Activity Detection tuning for mobile microphones
-const SPEECH_THRESHOLD = 0.032;
-const SILENCE_MS_TO_SEND = 1350;
-const MIN_SPEECH_MS = 450;
-const MAX_UTTERANCE_MS = 14000;
 
 function buildSantaSystemPrompt(config: ParentConfig): string {
   const name = config.childName.trim() || 'Ámbar';
@@ -77,19 +90,30 @@ REGLAS DE ORO:
 7. Nunca prometas regalos imposibles ni contradigas a sus papás; decile que los duendes ya están trabajando con mucho amor en el taller.`;
 }
 
-function pickBestSpanishVoice(): SpeechSynthesisVoice | null {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+export function getSpanishVoices(): SpeechSynthesisVoice[] {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
   const voices = window.speechSynthesis.getVoices();
-  if (!voices.length) return null;
+  return voices.filter((v) => v.lang.toLowerCase().startsWith('es'));
+}
 
-  const spanish = voices.filter((v) => v.lang.toLowerCase().startsWith('es'));
-  if (!spanish.length) return voices[0];
+export function pickBestSpanishVoice(preferredName?: string): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const all = window.speechSynthesis.getVoices();
+  if (!all.length) return null;
 
-  // Prefer male / natural Latin American or Argentine Spanish voices when available
+  if (preferredName) {
+    const exact = all.find((v) => v.name === preferredName);
+    if (exact) return exact;
+  }
+
+  const spanish = all.filter((v) => v.lang.toLowerCase().startsWith('es'));
+  if (!spanish.length) return all[0];
+
+  // Prefer natural / network voices (Google Network or Microsoft Natural) over local robotic ones
   const preferredMatchers = [
-    (v: SpeechSynthesisVoice) => /es-ar/i.test(v.lang) && /male|tomas|jorge|diego|carlos|google/i.test(v.name),
-    (v: SpeechSynthesisVoice) => /es-(ar|us|mx|419)/i.test(v.lang) && /male|jorge|diego|carlos|raul|alonso|tomas/i.test(v.name),
+    (v: SpeechSynthesisVoice) => /natural|online|network/i.test(v.name) && /es-(ar|us|mx|419)/i.test(v.lang),
     (v: SpeechSynthesisVoice) => /es-ar/i.test(v.lang),
+    (v: SpeechSynthesisVoice) => /google/i.test(v.name) && /es-(us|mx|es)/i.test(v.lang),
     (v: SpeechSynthesisVoice) => /es-(us|mx|419)/i.test(v.lang),
     (v: SpeechSynthesisVoice) => /es/i.test(v.lang),
   ];
@@ -103,28 +127,22 @@ function pickBestSpanishVoice(): SpeechSynthesisVoice | null {
 
 export class GroqLiveClient {
   private config: ParentConfig;
-  private callbacks: GeminiLiveCallbacks;
+  private callbacks: GroqLiveCallbacks;
   private history: ChatMessage[] = [];
-  private micStream: MediaStream | null = null;
+  private recognition: SpeechRecognitionLike | null = null;
   private audioCtx: AudioContext | null = null;
-  private analyser: AnalyserNode | null = null;
-  private recorder: MediaRecorder | null = null;
-  private chunks: Blob[] = [];
-  private rafId: number | null = null;
+  private currentAudio: HTMLAudioElement | null = null;
   private speakAnimId: number | null = null;
+  private restartTimer: number | null = null;
 
   private isMuted = false;
   private isDisconnected = false;
   private isSpeaking = false;
   private isThinking = false;
-  private isRecordingSpeech = false;
-  private speechStartTs = 0;
-  private lastLoudTs = 0;
-  private mimeType = 'audio/webm';
+  private isListening = false;
   private chatModel = FALLBACK_CHAT_MODEL;
-  private whisperModel = FALLBACK_WHISPER_MODEL;
 
-  constructor(config: ParentConfig, callbacks: GeminiLiveCallbacks) {
+  constructor(config: ParentConfig, callbacks: GroqLiveCallbacks) {
     this.config = config;
     this.callbacks = callbacks;
     this.history = [{ role: 'system', content: buildSantaSystemPrompt(config) }];
@@ -137,212 +155,170 @@ export class GroqLiveClient {
     }
 
     this.callbacks.onStateChange('connecting');
+    this.callbacks.onStatusText?.('Conectando con el Polo Norte...');
 
     try {
-      // Auto-discover active models available on this Groq account
-      try {
-        const modelsRes = await fetch(`${GROQ_BASE}/models`, {
-          headers: { Authorization: `Bearer ${this.config.groqApiKey.trim()}` },
-        });
-        if (modelsRes.status === 401) {
-          this.callbacks.onStateChange('error', 'La API Key de Groq no es válida. Revisala en el Panel de Papá.');
-          return;
+      // Auto-discover active chat model on this Groq account
+      const modelsRes = await fetch(`${GROQ_BASE}/models`, {
+        headers: { Authorization: `Bearer ${this.config.groqApiKey.trim()}` },
+      });
+      if (modelsRes.status === 401) {
+        this.callbacks.onStateChange('error', 'La API Key de Groq no es válida. Revisala en el Panel de Papá.');
+        return;
+      }
+      if (modelsRes.ok) {
+        const modelsJson = (await modelsRes.json()) as { data?: GroqModelItem[] };
+        if (Array.isArray(modelsJson.data) && modelsJson.data.length > 0) {
+          this.chatModel = pickBestChatModel(modelsJson.data);
         }
-        if (modelsRes.ok) {
-          const modelsJson = (await modelsRes.json()) as { data?: GroqModelItem[] };
-          if (Array.isArray(modelsJson.data) && modelsJson.data.length > 0) {
-            this.chatModel = pickBestChatModel(modelsJson.data);
-            this.whisperModel = pickBestWhisperModel(modelsJson.data);
-          }
-        }
-      } catch {
-        // Fall back to default model IDs if /models check fails
       }
 
-      // Warm up speechSynthesis voices on Android Chrome
+      // Warm up browser voices
       if ('speechSynthesis' in window) {
         window.speechSynthesis.getVoices();
       }
 
-      this.micStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          channelCount: 1,
-        },
-        video: false,
-      });
+      // Request mic permission explicitly once so Android Chrome unlocks SpeechRecognition smoothly
+      try {
+        const tmpStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        tmpStream.getTracks().forEach((t) => t.stop());
+      } catch {
+        this.callbacks.onStateChange(
+          'error',
+          'Necesitamos permiso de micrófono para que Papá Noel pueda escuchar.'
+        );
+        return;
+      }
 
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.audioCtx = new AudioCtx();
-      const source = this.audioCtx.createMediaStreamSource(this.micStream);
-      this.analyser = this.audioCtx.createAnalyser();
-      this.analyser.fftSize = 512;
-      source.connect(this.analyser);
-
-      // Pick best supported MediaRecorder MIME type for Groq Whisper
-      const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
-      this.mimeType = candidates.find((t) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t)) || '';
-
+      this.setupSpeechRecognition();
       this.callbacks.onStateChange('connected');
-      this.startVadLoop();
 
-      // Have Santa greet the child right away!
+      // Santa greets the child right away!
       const name = this.config.childName.trim() || 'Ámbar';
       await this.generateAndSpeak(
         `La videollamada acaba de conectar. Saludá a ${name} con mucha alegría, un cálido Jo, jo, jo, y preguntale cómo está.`
       );
     } catch (err) {
       const msg =
-        err instanceof Error ? err.message : 'No se pudo acceder al micrófono o conectar con Groq.';
+        err instanceof Error ? err.message : 'No se pudo conectar con Groq. Revisá tu conexión.';
       this.callbacks.onStateChange('error', msg);
     }
   }
 
-  private startVadLoop() {
-    if (!this.analyser) return;
-    const data = new Uint8Array(this.analyser.fftSize);
+  private setupSpeechRecognition() {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionLike;
+      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+    };
+    const RecCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!RecCtor) {
+      this.callbacks.onStatusText?.('Tu navegador no soporta reconocimiento de voz');
+      return;
+    }
 
-    const tick = () => {
-      if (this.isDisconnected) return;
+    const rec = new RecCtor();
+    rec.lang = 'es-AR';
+    rec.continuous = false;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
 
-      if (this.analyser && !this.isMuted && !this.isSpeaking && !this.isThinking) {
-        this.analyser.getByteTimeDomainData(data);
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) {
-          const v = (data[i] - 128) / 128;
-          sum += v * v;
-        }
-        const rms = Math.sqrt(sum / data.length);
-        const now = performance.now();
-
-        if (rms > SPEECH_THRESHOLD) {
-          this.lastLoudTs = now;
-          if (!this.isRecordingSpeech) {
-            this.beginUtterance(now);
-          }
-        }
-
-        if (this.isRecordingSpeech) {
-          const elapsed = now - this.speechStartTs;
-          const silenceFor = now - this.lastLoudTs;
-          if (silenceFor >= SILENCE_MS_TO_SEND || elapsed >= MAX_UTTERANCE_MS) {
-            this.finishUtterance(elapsed >= MIN_SPEECH_MS);
-          }
-        }
+    rec.onstart = () => {
+      this.isListening = true;
+      if (!this.isSpeaking && !this.isThinking) {
+        this.callbacks.onStatusText?.(`Escuchando a ${this.config.childName || 'Ámbar'}...`);
       }
-
-      this.rafId = requestAnimationFrame(tick);
     };
 
-    this.rafId = requestAnimationFrame(tick);
-  }
+    rec.onresult = (event) => {
+      if (this.isSpeaking || this.isThinking || this.isMuted) return;
+      const lastIdx = event.results.length - 1;
+      const result = event.results[lastIdx];
+      if (!result || !result[0]) return;
 
-  private beginUtterance(now: number) {
-    if (!this.micStream || typeof MediaRecorder === 'undefined') return;
-    try {
-      this.chunks = [];
-      this.recorder = this.mimeType
-        ? new MediaRecorder(this.micStream, { mimeType: this.mimeType })
-        : new MediaRecorder(this.micStream);
+      const text = result[0].transcript.trim();
+      if (!text) return;
 
-      this.recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          this.chunks.push(ev.data);
-        }
-      };
-
-      this.recorder.start(200);
-      this.isRecordingSpeech = true;
-      this.speechStartTs = now;
-      this.lastLoudTs = now;
-    } catch {
-      this.isRecordingSpeech = false;
-    }
-  }
-
-  private finishUtterance(shouldProcess: boolean) {
-    if (!this.recorder || !this.isRecordingSpeech) return;
-    this.isRecordingSpeech = false;
-    const rec = this.recorder;
-    this.recorder = null;
-
-    rec.onstop = async () => {
-      if (!shouldProcess || this.isDisconnected || this.chunks.length === 0) return;
-      const blob = new Blob(this.chunks, { type: this.mimeType || 'audio/webm' });
-      this.chunks = [];
-      if (blob.size < 2500) return; // Ignore tiny clicks
-      await this.transcribeAndRespond(blob);
+      if (result.isFinal) {
+        this.stopListening();
+        this.callbacks.onStatusText?.(`"${text}"`);
+        this.generateAndSpeak(text).catch(() => {});
+      } else {
+        this.callbacks.onStatusText?.(`Escuchando: "${text}..."`);
+      }
     };
 
-    try {
-      if (rec.state !== 'inactive') {
-        rec.stop();
+    rec.onerror = (event) => {
+      this.isListening = false;
+      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        this.callbacks.onStatusText?.('Permiso de micrófono denegado');
+        return;
       }
+      // On Android Chrome, 'no-speech' or 'aborted' happens normally between turns — restart quietly
+      this.scheduleListenRestart(500);
+    };
+
+    rec.onend = () => {
+      this.isListening = false;
+      if (!this.isDisconnected && !this.isSpeaking && !this.isThinking && !this.isMuted) {
+        this.scheduleListenRestart(350);
+      }
+    };
+
+    this.recognition = rec;
+  }
+
+  private scheduleListenRestart(delayMs: number) {
+    if (this.restartTimer !== null) {
+      clearTimeout(this.restartTimer);
+    }
+    this.restartTimer = window.setTimeout(() => {
+      this.restartTimer = null;
+      this.startListening();
+    }, delayMs);
+  }
+
+  private startListening() {
+    if (this.isDisconnected || this.isSpeaking || this.isThinking || this.isMuted || this.isListening) {
+      return;
+    }
+    if (!this.recognition) return;
+    try {
+      this.recognition.start();
     } catch {
-      // Ignore stop errors
+      // Already started or busy — retry softly
+      this.scheduleListenRestart(700);
     }
   }
 
-  private async transcribeAndRespond(audioBlob: Blob) {
-    if (this.isDisconnected || this.isThinking) return;
-    this.isThinking = true;
-
-    try {
-      const ext = (this.mimeType || '').includes('mp4') ? 'm4a' : 'webm';
-      const form = new FormData();
-      form.append('file', audioBlob, `audio.${ext}`);
-      form.append('model', this.whisperModel);
-      form.append('language', 'es');
-      form.append('response_format', 'json');
-
-      const res = await fetch(`${GROQ_BASE}/audio/transcriptions`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${this.config.groqApiKey.trim()}`,
-        },
-        body: form,
-      });
-
-      if (!res.ok) {
-        if (res.status === 401) {
-          this.callbacks.onStateChange('error', 'La API Key de Groq no es válida. Revisala en el Panel de Papá.');
-        }
-        return;
-      }
-
-      const data = (await res.json()) as { text?: string };
-      const transcript = (data.text || '').trim();
-
-      // Filter common Whisper silence hallucinations
-      const lower = transcript.toLowerCase();
-      if (
-        transcript.length < 2 ||
-        lower === 'gracias.' ||
-        lower === 'subtítulos realizados por la comunidad de amara.org' ||
-        lower.startsWith('suscríbete')
-      ) {
-        return;
-      }
-
-      await this.generateAndSpeak(transcript);
-    } catch (err) {
-      console.error('Groq transcription error:', err);
-    } finally {
-      this.isThinking = false;
+  private stopListening() {
+    if (this.restartTimer !== null) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
     }
+    if (this.recognition && this.isListening) {
+      try {
+        this.recognition.stop();
+      } catch {
+        // Ignore
+      }
+    }
+    this.isListening = false;
+  }
+
+  public forceListen() {
+    if (this.isDisconnected || this.isSpeaking || this.isThinking || this.isMuted) return;
+    this.stopListening();
+    this.scheduleListenRestart(150);
   }
 
   private async generateAndSpeak(userMessage: string) {
     if (this.isDisconnected) return;
+    this.stopListening();
     this.isThinking = true;
+    this.callbacks.onStatusText?.('Papá Noel está pensando...');
 
     try {
       this.history.push({ role: 'user', content: userMessage });
-      // Keep conversation history compact for fast responses
       if (this.history.length > 15) {
         this.history = [this.history[0], ...this.history.slice(-12)];
       }
@@ -379,35 +355,142 @@ export class GroqLiveClient {
 
       this.history.push({ role: 'assistant', content: reply });
       this.isThinking = false;
-      await this.speakText(reply);
+
+      if (this.config.elevenLabsApiKey.trim()) {
+        const ok = await this.speakWithElevenLabs(reply);
+        if (!ok) {
+          await this.speakWithBrowser(reply);
+        }
+      } else {
+        await this.speakWithBrowser(reply);
+      }
     } catch (err) {
       console.error('Groq chat error:', err);
+    } finally {
       this.isThinking = false;
+      if (!this.isDisconnected && !this.isMuted) {
+        this.callbacks.onStatusText?.(`Escuchando a ${this.config.childName || 'Ámbar'}...`);
+        this.scheduleListenRestart(350);
+      }
     }
   }
 
-  private speakText(text: string): Promise<void> {
+  private async speakWithElevenLabs(text: string): Promise<boolean> {
+    try {
+      const clean = text.replace(/[*_#`~]/g, '').trim();
+      const res = await fetch(
+        `https://api.elevenlabs.io/v1/text-to-speech/${ELEVENLABS_SANTA_VOICE_ID}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'xi-api-key': this.config.elevenLabsApiKey.trim(),
+          },
+          body: JSON.stringify({
+            text: clean,
+            model_id: 'eleven_multilingual_v2',
+            voice_settings: {
+              stability: 0.55,
+              similarity_boost: 0.78,
+              style: 0.35,
+              use_speaker_boost: true,
+            },
+          }),
+        }
+      );
+
+      if (!res.ok) return false;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+
+      return await new Promise<boolean>((resolve) => {
+        const audio = new Audio(url);
+        this.currentAudio = audio;
+
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!this.audioCtx || this.audioCtx.state === 'closed') {
+          this.audioCtx = new AudioCtx();
+        }
+        if (this.audioCtx.state === 'suspended') {
+          this.audioCtx.resume().catch(() => {});
+        }
+
+        const source = this.audioCtx.createMediaElementSource(audio);
+        const analyser = this.audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+        analyser.connect(this.audioCtx.destination);
+
+        const dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+        const anim = () => {
+          if (!this.isSpeaking || this.isDisconnected) {
+            this.callbacks.onAudioLevel(0);
+            return;
+          }
+          analyser.getByteTimeDomainData(dataArray);
+          let sum = 0;
+          for (let i = 0; i < dataArray.length; i++) {
+            const v = (dataArray[i] - 128) / 128;
+            sum += v * v;
+          }
+          const rms = Math.sqrt(sum / dataArray.length);
+          this.callbacks.onAudioLevel(Math.min(1, rms * 5.0));
+          this.speakAnimId = requestAnimationFrame(anim);
+        };
+
+        const cleanup = (ok: boolean) => {
+          this.isSpeaking = false;
+          if (this.speakAnimId !== null) {
+            cancelAnimationFrame(this.speakAnimId);
+            this.speakAnimId = null;
+          }
+          this.callbacks.onAudioLevel(0);
+          this.callbacks.onSantaSpeakingChange(false);
+          URL.revokeObjectURL(url);
+          this.currentAudio = null;
+          resolve(ok);
+        };
+
+        audio.onplay = () => {
+          this.isSpeaking = true;
+          this.callbacks.onSantaSpeakingChange(true);
+          this.callbacks.onStatusText?.('Papá Noel está hablando...');
+          this.speakAnimId = requestAnimationFrame(anim);
+        };
+        audio.onended = () => cleanup(true);
+        audio.onerror = () => cleanup(false);
+
+        audio.play().catch(() => cleanup(false));
+      });
+    } catch {
+      return false;
+    }
+  }
+
+  private speakWithBrowser(text: string): Promise<void> {
     return new Promise((resolve) => {
       if (this.isDisconnected || !('speechSynthesis' in window)) {
         resolve();
         return;
       }
 
-      // Clean any accidental markdown/emojis for crisp speech
       const clean = text.replace(/[*_#`~]/g, '').trim();
       window.speechSynthesis.cancel();
 
       const utter = new SpeechSynthesisUtterance(clean);
-      const voice = pickBestSpanishVoice();
+      const voice = pickBestSpanishVoice(this.config.localVoiceName);
       if (voice) {
         utter.voice = voice;
         utter.lang = voice.lang;
       } else {
         utter.lang = 'es-AR';
       }
-      // Deeper, warm, jolly Santa tone
-      utter.pitch = 0.78;
-      utter.rate = 0.94;
+      // Natural pitch (0.96 avoids metallic robotic distortion on Android TTS)
+      utter.pitch = 0.96;
+      utter.rate = 0.98;
       utter.volume = 1.0;
 
       let syllablePulse = 0.55;
@@ -446,6 +529,7 @@ export class GroqLiveClient {
       utter.onstart = () => {
         this.isSpeaking = true;
         this.callbacks.onSantaSpeakingChange(true);
+        this.callbacks.onStatusText?.('Papá Noel está hablando...');
         startMouthAnim();
       };
 
@@ -462,42 +546,33 @@ export class GroqLiveClient {
 
   public sendTextCue(text: string) {
     if (this.isDisconnected) return;
-    if (this.isRecordingSpeech) {
-      this.finishUtterance(false);
-    }
+    this.stopListening();
     this.generateAndSpeak(text).catch(() => {});
   }
 
   public setMuted(muted: boolean) {
     this.isMuted = muted;
-    if (muted && this.isRecordingSpeech) {
-      this.finishUtterance(false);
+    if (muted) {
+      this.stopListening();
+      this.callbacks.onStatusText?.('Micrófono silenciado');
+    } else if (!this.isSpeaking && !this.isThinking) {
+      this.scheduleListenRestart(200);
     }
   }
 
   public disconnect() {
     this.isDisconnected = true;
-    if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
+    this.stopListening();
     if (this.speakAnimId !== null) {
       cancelAnimationFrame(this.speakAnimId);
       this.speakAnimId = null;
     }
+    if (this.currentAudio) {
+      this.currentAudio.pause();
+      this.currentAudio = null;
+    }
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
-    }
-    if (this.recorder && this.recorder.state !== 'inactive') {
-      try {
-        this.recorder.stop();
-      } catch {
-        // Ignore
-      }
-    }
-    if (this.micStream) {
-      this.micStream.getTracks().forEach((t) => t.stop());
-      this.micStream = null;
     }
     if (this.audioCtx) {
       this.audioCtx.close().catch(() => {});
