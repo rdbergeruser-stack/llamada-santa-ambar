@@ -13,6 +13,7 @@ import {
   ExternalLink,
   Smartphone,
   Play,
+  Download,
 } from 'lucide-react';
 import {
   AVAILABLE_MODELS,
@@ -27,6 +28,8 @@ interface SetupScreenProps {
   config: ParentConfig;
   onChange: (next: ParentConfig) => void;
   onStartCall: () => void;
+  canInstall?: boolean;
+  onInstallApp?: () => void;
 }
 
 const DELAY_OPTIONS = [
@@ -37,7 +40,13 @@ const DELAY_OPTIONS = [
   { label: '60 s', value: 60 },
 ];
 
-export const SetupScreen: React.FC<SetupScreenProps> = ({ config, onChange, onStartCall }) => {
+export const SetupScreen: React.FC<SetupScreenProps> = ({
+  config,
+  onChange,
+  onStartCall,
+  canInstall,
+  onInstallApp,
+}) => {
   const [showKey, setShowKey] = useState(false);
   const [showTips, setShowTips] = useState(false);
   const [testingVoice, setTestingVoice] = useState(false);
@@ -141,6 +150,18 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ config, onChange, onSt
             </p>
           </div>
         </div>
+
+        {/* Install as Real Full-Screen App Banner */}
+        {canInstall && onInstallApp && (
+          <button
+            type="button"
+            onClick={onInstallApp}
+            className="flex w-full items-center justify-center gap-2 rounded-2xl border border-emerald-400/40 bg-emerald-500/15 px-4 py-3 text-xs font-semibold text-emerald-200 transition active:scale-[0.98]"
+          >
+            <Download className="h-4 w-4" />
+            Instalar como App (pantalla completa sin barras de Chrome)
+          </button>
+        )}
 
         {/* AI Provider & API Key Section */}
         <section className="space-y-3 rounded-2xl border border-white/10 bg-white/5 p-4">

@@ -28,11 +28,59 @@ function loadConfig(): ParentConfig {
   }
 }
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+function enterFullscreen() {
+  try {
+    const el = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void>;
+    };
+    if (!document.fullscreenElement) {
+      if (el.requestFullscreen) {
+        el.requestFullscreen().catch(() => {});
+      } else if (el.webkitRequestFullscreen) {
+        el.webkitRequestFullscreen().catch(() => {});
+      }
+    }
+  } catch {
+    // Ignore fullscreen errors on unsupported browsers
+  }
+}
+
 export const App: React.FC = () => {
   const [config, setConfig] = useState<ParentConfig>(loadConfig);
   const [screen, setScreen] = useState<AppScreen>('setup');
   const [selfieDataUrl, setSelfieDataUrl] = useState<string | null>(null);
   const [callDuration, setCallDuration] = useState(0);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [isStandalone, setIsStandalone] = useState(false);
+
+  useEffect(() => {
+    const checkStandalone =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.matchMedia('(display-mode: fullscreen)').matches;
+    setIsStandalone(checkStandalone);
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+  }, []);
+
+  const handleInstallApp = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      setInstallPrompt(null);
+      setIsStandalone(true);
+    }
+  };
 
   useEffect(() => {
     try {
@@ -43,8 +91,9 @@ export const App: React.FC = () => {
   }, [config]);
 
   const handleStartCall = () => {
-    // Unlock Web Audio API on user gesture so Android Chrome plays ringtone after timer
+    // Unlock Web Audio API & enter true full-screen mode on user gesture
     soundEffects.unlock();
+    enterFullscreen();
     if (config.delaySeconds > 0) {
       setScreen('countdown');
     } else {
@@ -61,7 +110,13 @@ export const App: React.FC = () => {
   return (
     <main className="h-full w-full overflow-hidden bg-[#0b141a]">
       {screen === 'setup' && (
-        <SetupScreen config={config} onChange={setConfig} onStartCall={handleStartCall} />
+        <SetupScreen
+          config={config}
+          onChange={setConfig}
+          onStartCall={handleStartCall}
+          canInstall={!isStandalone && Boolean(installPrompt)}
+          onInstallApp={handleInstallApp}
+        />
       )}
 
       {screen === 'countdown' && (
@@ -76,6 +131,7 @@ export const App: React.FC = () => {
       {screen === 'incoming' && (
         <IncomingCallScreen
           onAnswer={() => {
+            enterFullscreen();
             if ('speechSynthesis' in window) {
               window.speechSynthesis.getVoices();
             }
