@@ -7,8 +7,45 @@ interface ChatMessage {
 }
 
 const GROQ_BASE = 'https://api.groq.com/openai/v1';
-const GROQ_CHAT_MODEL = 'llama-3.3-70b-versatile';
-const GROQ_WHISPER_MODEL = 'whisper-large-v3-turbo';
+const FALLBACK_CHAT_MODEL = 'llama-3.1-8b-instant';
+const FALLBACK_WHISPER_MODEL = 'whisper-large-v3-turbo';
+
+interface GroqModelItem {
+  id: string;
+}
+
+function pickBestChatModel(models: GroqModelItem[]): string {
+  const ids = models.map((m) => m.id);
+  const nonChatPattern = /whisper|tts|playai|guard|safeguard|prompt-guard|orpheus|embed|rerank/i;
+  const chatIds = ids.filter((id) => !nonChatPattern.test(id));
+  if (!chatIds.length) return FALLBACK_CHAT_MODEL;
+
+  const priorities = [
+    /llama-4.*maverick/i,
+    /llama-4.*scout/i,
+    /llama-3\.3-70b/i,
+    /llama-3\.1-8b-instant/i,
+    /gpt-oss-120b/i,
+    /gpt-oss-20b/i,
+    /qwen/i,
+    /llama/i,
+  ];
+  for (const regex of priorities) {
+    const match = chatIds.find((id) => regex.test(id));
+    if (match) return match;
+  }
+  return chatIds[0];
+}
+
+function pickBestWhisperModel(models: GroqModelItem[]): string {
+  const ids = models.map((m) => m.id);
+  const whisperPriorities = [/whisper-large-v3-turbo/i, /whisper-large-v3/i, /whisper/i];
+  for (const regex of whisperPriorities) {
+    const match = ids.find((id) => regex.test(id));
+    if (match) return match;
+  }
+  return FALLBACK_WHISPER_MODEL;
+}
 
 // Voice Activity Detection tuning for mobile microphones
 const SPEECH_THRESHOLD = 0.032;
@@ -84,6 +121,8 @@ export class GroqLiveClient {
   private speechStartTs = 0;
   private lastLoudTs = 0;
   private mimeType = 'audio/webm';
+  private chatModel = FALLBACK_CHAT_MODEL;
+  private whisperModel = FALLBACK_WHISPER_MODEL;
 
   constructor(config: ParentConfig, callbacks: GeminiLiveCallbacks) {
     this.config = config;
@@ -100,6 +139,26 @@ export class GroqLiveClient {
     this.callbacks.onStateChange('connecting');
 
     try {
+      // Auto-discover active models available on this Groq account
+      try {
+        const modelsRes = await fetch(`${GROQ_BASE}/models`, {
+          headers: { Authorization: `Bearer ${this.config.groqApiKey.trim()}` },
+        });
+        if (modelsRes.status === 401) {
+          this.callbacks.onStateChange('error', 'La API Key de Groq no es válida. Revisala en el Panel de Papá.');
+          return;
+        }
+        if (modelsRes.ok) {
+          const modelsJson = (await modelsRes.json()) as { data?: GroqModelItem[] };
+          if (Array.isArray(modelsJson.data) && modelsJson.data.length > 0) {
+            this.chatModel = pickBestChatModel(modelsJson.data);
+            this.whisperModel = pickBestWhisperModel(modelsJson.data);
+          }
+        }
+      } catch {
+        // Fall back to default model IDs if /models check fails
+      }
+
       // Warm up speechSynthesis voices on Android Chrome
       if ('speechSynthesis' in window) {
         window.speechSynthesis.getVoices();
@@ -236,7 +295,7 @@ export class GroqLiveClient {
       const ext = (this.mimeType || '').includes('mp4') ? 'm4a' : 'webm';
       const form = new FormData();
       form.append('file', audioBlob, `audio.${ext}`);
-      form.append('model', GROQ_WHISPER_MODEL);
+      form.append('model', this.whisperModel);
       form.append('language', 'es');
       form.append('response_format', 'json');
 
@@ -295,7 +354,7 @@ export class GroqLiveClient {
           Authorization: `Bearer ${this.config.groqApiKey.trim()}`,
         },
         body: JSON.stringify({
-          model: GROQ_CHAT_MODEL,
+          model: this.chatModel,
           messages: this.history,
           temperature: 0.85,
           max_tokens: 140,
