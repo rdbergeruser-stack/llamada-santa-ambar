@@ -42,6 +42,8 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({ config, onEndC
   const [elapsed, setElapsed] = useState(0);
   const [photoFlash, setPhotoFlash] = useState(false);
   const [statusText, setStatusText] = useState('');
+  const [isBlinking, setIsBlinking] = useState(false);
+  const [isNodding, setIsNodding] = useState(false);
 
   const clientRef = useRef<GeminiLiveClient | GroqLiveClient | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -143,6 +145,52 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({ config, onEndC
     };
   }, [config]);
 
+  // Natural periodic eye blink (every 3.2 - 5.5s, lasts 160ms)
+  useEffect(() => {
+    let blinkTimeout: number;
+    let unblinkTimeout: number;
+
+    const scheduleBlink = () => {
+      const delay = 3200 + Math.random() * 2400;
+      blinkTimeout = window.setTimeout(() => {
+        setIsBlinking(true);
+        unblinkTimeout = window.setTimeout(() => {
+          setIsBlinking(false);
+          scheduleBlink();
+        }, 160);
+      }, delay);
+    };
+
+    scheduleBlink();
+    return () => {
+      clearTimeout(blinkTimeout);
+      clearTimeout(unblinkTimeout);
+    };
+  }, []);
+
+  // Gentle attentive listening nod / head-tilt while listening
+  useEffect(() => {
+    let nodTimeout: number;
+    let resetTimeout: number;
+
+    const scheduleNod = () => {
+      const delay = 4500 + Math.random() * 3500;
+      nodTimeout = window.setTimeout(() => {
+        setIsNodding(true);
+        resetTimeout = window.setTimeout(() => {
+          setIsNodding(false);
+          scheduleNod();
+        }, 2200);
+      }, delay);
+    };
+
+    scheduleNod();
+    return () => {
+      clearTimeout(nodTimeout);
+      clearTimeout(resetTimeout);
+    };
+  }, []);
+
   // Call timer
   useEffect(() => {
     if (connState !== 'connected') return;
@@ -199,36 +247,66 @@ export const VideoCallScreen: React.FC<VideoCallScreenProps> = ({ config, onEndC
     onEndCall(selfie, elapsedRef.current);
   };
 
-  // Smooth lip-sync opacity from real-time RMS audio level
-  const talkingOpacity = isSantaSpeaking ? Math.min(1, Math.max(0.18, audioLevel * 1.45)) : 0;
+  // Multi-frame expressive opacities driven by real-time audio + natural blinking/nodding
+  const talkingOpacity = isSantaSpeaking
+    ? Math.min(1, Math.max(0.15, audioLevel * 1.55))
+    : 0;
+  const laughOpacity = isSantaSpeaking && audioLevel > 0.42
+    ? Math.min(0.95, (audioLevel - 0.38) * 2.1)
+    : 0;
+  const nodOpacity = !isSantaSpeaking && isNodding ? 0.92 : 0;
+  const blinkOpacity = !isSantaSpeaking && !isNodding && isBlinking ? 1 : 0;
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#0b141a] text-white select-none">
-      {/* Animated Santa Portrait (Base Idle + Audio-Synced Talking Overlay) */}
-      <div
-        className={`absolute inset-0 transition-transform duration-300 ${
-          isSantaSpeaking ? 'animate-santa-talk' : 'animate-santa-breathe'
-        }`}
-      >
+      {/* Steady, cinematic multi-expression Santa portrait (no weird zoom pulsing) */}
+      <div className="animate-webcam-steady absolute inset-0">
+        {/* Base: warm listening idle */}
         <img
           src="/images/santa-idle.jpg"
           alt="Papá Noel escuchando"
           className="h-full w-full object-cover object-center"
         />
+        {/* Natural listening head-tilt / nod */}
+        <img
+          src="/images/santa-nod.jpg"
+          alt=""
+          aria-hidden="true"
+          style={{ opacity: nodOpacity }}
+          className="absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-700 ease-in-out"
+        />
+        {/* Natural periodic blink */}
+        <img
+          src="/images/santa-blink.jpg"
+          alt=""
+          aria-hidden="true"
+          style={{ opacity: blinkOpacity }}
+          className="absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-75"
+        />
+        {/* Speaking expression synced to voice volume */}
         <img
           src="/images/santa-talking.jpg"
           alt="Papá Noel hablando"
           style={{ opacity: talkingOpacity }}
           className="absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-75"
         />
+        {/* Joyful laugh / emphasis on louder vocal peaks */}
+        <img
+          src="/images/santa-laugh.jpg"
+          alt=""
+          aria-hidden="true"
+          style={{ opacity: laughOpacity }}
+          className="absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-150"
+        />
       </div>
 
-      {/* Subtle warm glow when Santa speaks */}
+      {/* Warm flickering fireplace ambient light from the left side of the workshop */}
       <div
-        className="pointer-events-none absolute inset-0 transition-opacity duration-300"
+        className="animate-fireplace-glow pointer-events-none absolute inset-0"
         style={{
-          opacity: isSantaSpeaking ? 0.35 : 0,
-          boxShadow: 'inset 0 0 90px 18px rgba(251, 191, 36, 0.45)',
+          background:
+            'radial-gradient(circle at 12% 62%, rgba(251, 146, 60, 0.45) 0%, rgba(251, 191, 36, 0.14) 38%, transparent 70%)',
+          mixBlendMode: 'screen',
         }}
       />
 

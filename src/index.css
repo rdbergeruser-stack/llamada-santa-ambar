@@ -15,24 +15,38 @@
   }
 }
 
-@keyframes santaBreathe {
+@keyframes webcamSteady {
   0%,
   100% {
-    transform: scale(1.03) translateY(0px) rotate(0deg);
+    transform: scale(1.02) translate3d(0px, 0px, 0px);
   }
   50% {
-    transform: scale(1.052) translateY(-4px) rotate(0.4deg);
+    transform: scale(1.022) translate3d(0px, -1.5px, 0px);
   }
 }
 
-@keyframes santaTalkBob {
+@keyframes fireplaceGlow {
   0%,
   100% {
-    transform: scale(1.045) translateY(-1px) rotate(-0.3deg);
+    opacity: 0.16;
   }
-  50% {
-    transform: scale(1.062) translateY(-5px) rotate(0.5deg);
+  25% {
+    opacity: 0.28;
   }
+  55% {
+    opacity: 0.19;
+  }
+  80% {
+    opacity: 0.32;
+  }
+}
+
+.animate-webcam-steady {
+  animation: webcamSteady 8s ease-in-out infinite;
+}
+
+.animate-fireplace-glow {
+  animation: fireplaceGlow 3.2s ease-in-out infinite;
 }
 
 @keyframes ringPulse {
@@ -71,14 +85,6 @@
   50% {
     transform: translateY(-8px);
   }
-}
-
-.animate-santa-breathe {
-  animation: santaBreathe 4.6s ease-in-out infinite;
-}
-
-.animate-santa-talk {
-  animation: santaTalkBob 0.55s ease-in-out infinite;
 }
 
 .animate-ring-pulse {
