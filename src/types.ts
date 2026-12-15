@@ -8,6 +8,7 @@ export interface ParentConfig {
   provider: AiProvider;
   groqApiKey: string;
   elevenLabsApiKey: string;
+  elevenLabsVoiceId: string;
   localVoiceName: string;
   apiKey: string;
   model: string;
@@ -21,10 +22,21 @@ export interface ParentConfig {
   snowEnabled: boolean;
 }
 
+const ENV_GROQ_KEY = (import.meta.env.VITE_GROQ_API_KEY as string | undefined) || '';
+const ENV_ELEVEN_KEY = (import.meta.env.VITE_ELEVENLABS_API_KEY as string | undefined) || '';
+
+export const ELEVENLABS_SANTA_VOICES = [
+  { id: 'pqHfZKP75CvOlQylNhV4', label: 'Bill (Abuelo sabio y cálido - Recomendada)' },
+  { id: 'nPczCjzI2devNBz1zQrb', label: 'Brian (Voz profunda y reconfortante)' },
+  { id: 'JBFqnCBsd6RMkjVDRZzb', label: 'George (Narrador cálido y amigable)' },
+  { id: 'pNInz6obpgDQGcFmaJgB', label: 'Adam (Voz grave y firme)' },
+];
+
 export const DEFAULT_CONFIG: ParentConfig = {
   provider: 'groq',
-  groqApiKey: '',
-  elevenLabsApiKey: '',
+  groqApiKey: ENV_GROQ_KEY,
+  elevenLabsApiKey: ENV_ELEVEN_KEY,
+  elevenLabsVoiceId: 'pqHfZKP75CvOlQylNhV4',
   localVoiceName: '',
   apiKey: '',
   model: 'gemini-2.5-flash-native-audio-preview-12-2025',

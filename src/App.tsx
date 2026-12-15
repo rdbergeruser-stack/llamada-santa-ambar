@@ -13,7 +13,16 @@ function loadConfig(): ParentConfig {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_CONFIG;
-    return { ...DEFAULT_CONFIG, ...JSON.parse(raw) };
+    const saved = JSON.parse(raw) as Partial<ParentConfig>;
+    return {
+      ...DEFAULT_CONFIG,
+      ...saved,
+      groqApiKey: saved.groqApiKey?.trim() ? saved.groqApiKey : DEFAULT_CONFIG.groqApiKey,
+      elevenLabsApiKey: saved.elevenLabsApiKey?.trim()
+        ? saved.elevenLabsApiKey
+        : DEFAULT_CONFIG.elevenLabsApiKey,
+      elevenLabsVoiceId: saved.elevenLabsVoiceId || DEFAULT_CONFIG.elevenLabsVoiceId,
+    };
   } catch {
     return DEFAULT_CONFIG;
   }

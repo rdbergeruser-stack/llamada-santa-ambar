@@ -40,11 +40,11 @@ export interface GroqLiveCallbacks extends GeminiLiveCallbacks {
 
 const GROQ_BASE = 'https://api.groq.com/openai/v1';
 const FALLBACK_CHAT_MODEL = 'llama-3.1-8b-instant';
-// Official ElevenLabs premade Santa Claus voice + deep warm male fallback ("George" / "Adam")
-const ELEVENLABS_VOICE_IDS = [
-  'knrPHWnBmmDHMoiMeP3l', // Santa Claus (premade)
-  'JBFqnCBsd6RMkjVDRZzb', // George (warm mature British/multilingual male)
-  'pNInz6obpgDQGcFmaJgB', // Adam (deep warm male)
+// Verified premade warm mature male voices on ElevenLabs (Bill = old/wise Santa)
+const FALLBACK_ELEVENLABS_VOICES = [
+  'pqHfZKP75CvOlQylNhV4', // Bill (wise, old, warm)
+  'nPczCjzI2devNBz1zQrb', // Brian (deep, resonant, comforting)
+  'JBFqnCBsd6RMkjVDRZzb', // George (warm storyteller)
 ];
 
 function pickBestChatModel(models: GroqModelItem[]): string {
@@ -135,7 +135,7 @@ export class GroqLiveClient {
   private history: ChatMessage[] = [];
   private recognition: SpeechRecognitionLike | null = null;
   private audioCtx: AudioContext | null = null;
-  private currentAudio: HTMLAudioElement | null = null;
+  private currentSource: AudioBufferSourceNode | null = null;
   private speakAnimId: number | null = null;
   private restartTimer: number | null = null;
 
@@ -337,7 +337,7 @@ export class GroqLiveClient {
           model: this.chatModel,
           messages: this.history,
           temperature: 0.85,
-          max_tokens: 140,
+          max_tokens: 350,
         }),
       });
 
@@ -382,8 +382,11 @@ export class GroqLiveClient {
   private async speakWithElevenLabs(text: string): Promise<boolean> {
     try {
       const clean = text.replace(/[*_#`~]/g, '').trim();
+      const preferred = this.config.elevenLabsVoiceId || FALLBACK_ELEVENLABS_VOICES[0];
+      const candidates = [preferred, ...FALLBACK_ELEVENLABS_VOICES.filter((v) => v !== preferred)];
+
       let res: Response | null = null;
-      for (const voiceId of ELEVENLABS_VOICE_IDS) {
+      for (const voiceId of candidates) {
         const attempt = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
           method: 'POST',
           headers: {
@@ -394,9 +397,9 @@ export class GroqLiveClient {
             text: clean,
             model_id: 'eleven_multilingual_v2',
             voice_settings: {
-              stability: 0.52,
+              stability: 0.55,
               similarity_boost: 0.8,
-              style: 0.38,
+              style: 0.35,
               use_speaker_boost: true,
             },
           }),
@@ -411,28 +414,32 @@ export class GroqLiveClient {
       }
 
       if (!res) return false;
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
+      const arrayBuffer = await res.arrayBuffer();
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!this.audioCtx || this.audioCtx.state === 'closed') {
+        this.audioCtx = new AudioCtx();
+      }
+      if (this.audioCtx.state === 'suspended') {
+        await this.audioCtx.resume().catch(() => {});
+      }
+
+      const audioBuffer = await this.audioCtx.decodeAudioData(arrayBuffer.slice(0));
 
       return await new Promise<boolean>((resolve) => {
-        const audio = new Audio(url);
-        this.currentAudio = audio;
-
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (!this.audioCtx || this.audioCtx.state === 'closed') {
-          this.audioCtx = new AudioCtx();
+        if (!this.audioCtx || this.isDisconnected) {
+          resolve(false);
+          return;
         }
-        if (this.audioCtx.state === 'suspended') {
-          this.audioCtx.resume().catch(() => {});
-        }
-
-        const source = this.audioCtx.createMediaElementSource(audio);
+        const source = this.audioCtx.createBufferSource();
+        source.buffer = audioBuffer;
         const analyser = this.audioCtx.createAnalyser();
         analyser.fftSize = 256;
         source.connect(analyser);
         analyser.connect(this.audioCtx.destination);
+        this.currentSource = source;
 
         const dataArray = new Uint8Array(analyser.frequencyBinCount);
 
@@ -448,7 +455,7 @@ export class GroqLiveClient {
             sum += v * v;
           }
           const rms = Math.sqrt(sum / dataArray.length);
-          this.callbacks.onAudioLevel(Math.min(1, rms * 5.0));
+          this.callbacks.onAudioLevel(Math.min(1, rms * 5.2));
           this.speakAnimId = requestAnimationFrame(anim);
         };
 
@@ -460,21 +467,20 @@ export class GroqLiveClient {
           }
           this.callbacks.onAudioLevel(0);
           this.callbacks.onSantaSpeakingChange(false);
-          URL.revokeObjectURL(url);
-          this.currentAudio = null;
+          this.currentSource = null;
           resolve(ok);
         };
 
-        audio.onplay = () => {
-          this.isSpeaking = true;
-          this.callbacks.onSantaSpeakingChange(true);
-          this.callbacks.onStatusText?.('Papá Noel está hablando...');
-          this.speakAnimId = requestAnimationFrame(anim);
-        };
-        audio.onended = () => cleanup(true);
-        audio.onerror = () => cleanup(false);
-
-        audio.play().catch(() => cleanup(false));
+        source.onended = () => cleanup(true);
+        this.isSpeaking = true;
+        this.callbacks.onSantaSpeakingChange(true);
+        this.callbacks.onStatusText?.('Papá Noel está hablando...');
+        this.speakAnimId = requestAnimationFrame(anim);
+        try {
+          source.start(0);
+        } catch {
+          cleanup(false);
+        }
       });
     } catch {
       return false;
@@ -578,9 +584,13 @@ export class GroqLiveClient {
       cancelAnimationFrame(this.speakAnimId);
       this.speakAnimId = null;
     }
-    if (this.currentAudio) {
-      this.currentAudio.pause();
-      this.currentAudio = null;
+    if (this.currentSource) {
+      try {
+        this.currentSource.stop();
+      } catch {
+        // Ignore
+      }
+      this.currentSource = null;
     }
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
